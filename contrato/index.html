@@ -33,6 +33,7 @@
 <label class="field">Dia do vencimento<input id="due" type="number" min="1" max="31" value="12" required></label>
 <label class="field">Início do contrato<input id="start" type="date" required></label>
 <label class="field">Fim do contrato<input id="end" type="date" required></label>
+<div class="field full" id="durationPreview" aria-live="polite">Duração do contrato: informe as datas de início e fim.</div>
 <label class="field">Primeiro vencimento<input id="first" type="date" required></label>
 <label class="field">Último vencimento<input id="last" type="date" required></label>
 <div class="field full"><label>Garantia</label><div class="choice"><label><input type="radio" name="guarantee" value="caucao" checked> Caução</label><label><input type="radio" name="guarantee" value="fiador"> Fiador</label></div></div>
@@ -51,7 +52,17 @@ import { supabase } from "../scripts/supabase-client.js";
 const $=id=>document.getElementById(id), v=id=>$(id).value.trim();
 let rows=[];
 const fields=[["name","Nome completo","text"],["nationality","Nacionalidade","text"],["marital","Estado civil","text"],["profession","Profissão","text"],["birth","Data de nascimento","date"],["rg","RG / RNM","text"],["cpf","CPF","text"],["phone","Telefone","text"],["email","E-mail","email"]];
-function addFields(target,prefix,extra=false){$(target).innerHTML=fields.map(([k,label,type])=>'<label class="field">'+label+'<input id="'+prefix+k+'" type="'+type+'"></label>').join("")+(extra?'<label class="field full">Endereço completo<input id="'+prefix+'address"></label>':"");}
+function addFields(target,prefix,extra=false){
+  $(target).innerHTML=fields.map(([k,label,type])=>'<label class="field">'+label+'<input id="'+prefix+k+'" type="'+type+'"></label>').join("")+
+    (extra?'<label class="field full">Endereço completo<input id="'+prefix+'address"></label>':
+    '<div class="field full"><strong>Endereço residencial (opcional)</strong></div>'+
+    '<label class="field">Rua / Avenida<input id="'+prefix+'street" type="text"></label>'+
+    '<label class="field">Número<input id="'+prefix+'number" type="text"></label>'+
+    '<label class="field">Bairro<input id="'+prefix+'district" type="text"></label>'+
+    '<label class="field">CEP<input id="'+prefix+'zip" type="text" placeholder="00000-000"></label>'+
+    '<label class="field">Cidade<input id="'+prefix+'city" type="text"></label>'+
+    '<label class="field">UF<input id="'+prefix+'state" type="text" maxlength="2" placeholder="SC"></label>');
+}
 addFields("tenant1","t1");addFields("fiador","g",true);
 let tenantCount=1;
 function addTenant(){
@@ -72,10 +83,35 @@ function br(d){if(!d)return "";let [y,m,day]=d.split("-");return day+"/"+m+"/"+y
 function month(d){let [y,m]=d.split("-").map(Number);return new Date(y,m-1,1).toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}
 const units=["zero","um","dois","três","quatro","cinco","seis","sete","oito","nove"],teens=["dez","onze","doze","treze","quatorze","quinze","dezesseis","dezessete","dezoito","dezenove"],tens=["","","vinte","trinta","quarenta","cinquenta","sessenta","setenta","oitenta","noventa"],hund=["","cento","duzentos","trezentos","quatrocentos","quinhentos","seiscentos","setecentos","oitocentos","novecentos"];
 function words(n){n=Math.floor(Math.abs(n));if(n<10)return units[n];if(n<20)return teens[n-10];if(n<100)return tens[Math.floor(n/10)]+(n%10?" e "+units[n%10]:"");if(n===100)return"cem";if(n<1000)return hund[Math.floor(n/100)]+(n%100?" e "+words(n%100):"");if(n<1e6){let k=Math.floor(n/1000),r=n%1000;return(k===1?"mil":words(k)+" mil")+(r?" e "+words(r):"")}return String(n)}
+function contractMonths(startDate,endDate){
+  if(!startDate||!endDate)return 0;
+  const [sy,sm,sd]=startDate.split("-").map(Number);
+  const [ey,em,ed]=endDate.split("-").map(Number);
+  const endInclusive=new Date(Date.UTC(ey,em-1,ed+1));
+  let total=(endInclusive.getUTCFullYear()-sy)*12+(endInclusive.getUTCMonth()-(sm-1));
+  if(endInclusive.getUTCDate()<sd)total--;
+  return Math.max(1,total);
+}
+function updateDurationPreview(){
+  const months=contractMonths(v("start"),v("end"));
+  $("durationPreview").textContent=months
+    ? "Duração calculada: "+months+" ("+words(months)+") "+(months===1?"mês":"meses")+"."
+    : "Duração do contrato: informe as datas de início e fim.";
+}
+$("start").addEventListener("change",updateDurationPreview);
+$("end").addEventListener("change",updateDurationPreview);
 function money(n){return Number(n).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})}
 function moneyWords(n){n=Number(n);let r=Math.floor(n),c=Math.round((n-r)*100);return words(r)+(r===1?" real":" reais")+(c?" e "+words(c)+(c===1?" centavo":" centavos"):"")}
-function person(prefix){let o={};fields.forEach(([k])=>o[k]=v(prefix+k));if(prefix==="g")o.address=v("gaddress");return o}
-function qual(p){return [p.name,p.nationality,p.marital,p.profession,p.birth?"nascido(a) em "+br(p.birth):"",p.rg?"portador(a) do Registro Nacional Migratório/RG nº "+p.rg:"",p.cpf?"inscrito(a) no CPF nº "+p.cpf:"",p.phone?"telefone "+p.phone:"",p.email?"e-mail "+p.email:""].filter(Boolean).map(esc).join(", ")}
+function person(prefix){
+  let o={};fields.forEach(([k])=>o[k]=v(prefix+k));
+  if(prefix==="g")o.address=v("gaddress");
+  else ["street","number","district","zip","city","state"].forEach(k=>o[k]=v(prefix+k));
+  return o;
+}
+function qual(p){
+  const address=[p.street,p.number?"nº "+p.number:"",p.district?"bairro "+p.district:"",p.zip?"CEP "+p.zip:"",p.city,p.state].filter(Boolean).join(", ");
+  return [p.name,p.nationality,p.marital,p.profession,p.birth?"nascido(a) em "+br(p.birth):"",p.rg?"portador(a) do Registro Nacional Migratório/RG nº "+p.rg:"",p.cpf?"inscrito(a) no CPF nº "+p.cpf:"",address?"residente e domiciliado(a) na "+address:"",p.phone?"telefone "+p.phone:"",p.email?"e-mail "+p.email:""].filter(Boolean).map(esc).join(", ");
+}
 function p(txt){return "<p>"+txt+"</p>"}
 const clauses=[
 ["DAS BENFEITORIAS","CLÁUSULA 04ª - O LOCATÁRIO deverá conservar o imóvel em boas condições de higiene, limpeza e ocupação, mantendo as instalações e o padrão original, ressalvadas as obras ou reparos que, por lei ou pela natureza do problema, incumbam ao LOCADOR.","PARÁGRAFO PRIMEIRO - Qualquer benfeitoria ou alteração nas características do imóvel pretendida pelo LOCATÁRIO deverá ser previamente e expressamente autorizada pelo LOCADOR, por escrito, sendo que o desrespeito a tal previsão poderá caracterizar infração contratual.","PARÁGRAFO SEGUNDO - O LOCATÁRIO renuncia, na extensão permitida pela legislação aplicável, ao direito de indenização e retenção por benfeitorias que venha a realizar, autorizadas ou não, salvo ajuste escrito em sentido diverso entre as partes."],
@@ -94,7 +130,7 @@ $("property").onchange=()=>{const x=rows.find(p=>String(p.id)===$("property").va
 document.querySelectorAll('[name=guarantee]').forEach(x=>x.onchange=()=>{let f=document.querySelector('[name=guarantee]:checked').value==="fiador";$("depositWrap").hidden=f;$("fiadorWrap").hidden=!f;$("deposit").required=!f;$("gname").required=f;$("gcpf").required=f;$("gaddress").required=f});
 
 function build(){const prop=rows.find(x=>String(x.id)===$("property").value),kind=document.querySelector('[name=guarantee]:checked').value,tenants=Array.from({length:tenantCount},(_,i)=>person("t"+(i+1))),t1=tenants[0],g=person("g");const rent=Number(v("rent")),due=Number(v("due"));if(!prop||!rent||!t1.name||!t1.cpf||!v("start")||!v("end")||!v("first")||!v("last"))return msg("formMsg","Preencha imóvel, aluguel, datas e nome/CPF do primeiro locatário.",true);if(kind==="caucao"&&!Number(v("deposit")))return msg("formMsg","Informe o valor da caução.",true);if(tenants.slice(1).some(t=>!t.name||!t.cpf))return msg("formMsg","Preencha nome e CPF de todos os locatários adicionados.",true);if(kind==="fiador"&&(!g.name||!g.cpf||!g.address))return msg("formMsg","Preencha nome, CPF e endereço do fiador.",true);
-const addr=[$("address").value,$("description").value].filter(Boolean).join(": "),tenantLabel=tenants.length>1?"LOCATÁRIOS":"LOCATÁRIO";let start=br(v("start")),end=br(v("end")),first=br(v("first")),last=br(v("last"));let months=Math.max(1,Math.round((new Date(v("end"))-new Date(v("start")))/(30.4375*86400000)));
+const addr=[$("address").value,$("description").value].filter(Boolean).join(": "),tenantLabel=tenants.length>1?"LOCATÁRIOS":"LOCATÁRIO";let start=br(v("start")),end=br(v("end")),first=br(v("first")),last=br(v("last"));let months=contractMonths(v("start"),v("end"));
 let guarantee=kind==="caucao"?'<p class="sect">Da caução</p>'+p('O LOCADOR declara ter recebido dos LOCATÁRIOS a quantia de '+money(v("deposit"))+' ('+moneyWords(v("deposit"))+'), já paga a título de caução em dinheiro para garantia das obrigações deste contrato. O valor ficará como caução para garantia das obrigações da locação.')+p('Encerrada a locação e entregues as chaves, após a apuração dos débitos e dos danos de responsabilidade dos LOCATÁRIOS, o saldo da caução será restituído, descontados apenas os valores devidos e comprovados. A caução não substitui o pagamento dos aluguéis durante a locação.'):'<p class="sect">Da fiança</p>'+p('O FIADOR, '+qual(g)+', residente e domiciliado em '+esc(g.address)+', declara que presta fiança em favor do LOCADOR e assume responsabilidade solidária pelo cumprimento das obrigações dos LOCATÁRIOS decorrentes deste contrato, inclusive aluguéis e encargos, até a efetiva entrega das chaves, observados os limites legais. Declara, ainda, conhecer e aceitar os termos deste instrumento.');
 let intro='Por este instrumento particular, de um lado ANÚBIS COMÉRCIO DE PLANTAS, inscrita no CNPJ sob nº 67.542.544/0001-56, estabelecida na Avenida Getúlio Vargas, nº 720, Centro, Corupá/SC, CEP 89390-100, telefone (47) 99202-4656, e-mail anubisholdingbr@gmail.com, neste ato representada por seu representante legal, doravante denominada simplesmente LOCADOR, e, de outro lado, '+tenants.map(qual).join('; ')+', doravante denominados '+tenantLabel+' e, individualmente, LOCATÁRIO, têm justo e contratado o que segue, obrigando-se por si, seus herdeiros e sucessores, nos limites legais.';
 let html='<article class="sheet"><div class="head">ANÚBIS COMÉRCIO DE PLANTAS<br><small style="font-weight:normal;font-size:9pt">CNPJ 67.542.544/0001-56 | Av. Getúlio Vargas, 720, Centro, Corupá/SC Telefone: (47) 99202-4656 | anubisholdingbr@gmail.com</small></div><h2>Contrato de locação residencial</h2>'+p(intro)+(tenants.length>1?p('Todos os LOCATÁRIOS residirão no imóvel e assumem solidariamente as obrigações deste contrato. As referências ao LOCATÁRIO aplicam-se a todos e a cada um deles.'):'')+guarantee+'<p class="sect">Do objeto</p>'+p('CLÁUSULA 01ª - O objeto do presente contrato é a locação residencial do imóvel situado em '+esc(addr)+'.')+p('VISTORIA DE ENTRADA - O estado de conservação, instalações, acessórios e eventuais ressalvas serão registrados em laudo de vistoria de entrada, a ser elaborado e assinado pelas partes na entrega das chaves, com os registros fotográficos correspondentes. Esse laudo integrará este contrato e servirá de referência para a vistoria de saída, ressalvado o desgaste normal do uso e do tempo.')+p('PARÁGRAFO PRIMEIRO - O imóvel ora locado deverá ser utilizado para fim exclusivamente residencial, sendo que a sua destinação para outros fins caracterizará infração ao contrato, ensejando a rescisão do presente contrato, sem prejuízo de eventuais perdas e danos.')+p('PARÁGRAFO SEGUNDO - A utilização do imóvel para qualquer atividade ilícita, independentemente de alteração de sua finalidade, igualmente ensejará a rescisão do presente contrato, sem prejuízo das providências legais cabíveis e de eventuais perdas e danos.')+'<p class="sect">Do prazo</p>'+p('CLÁUSULA 02ª - A locação terá prazo de '+months+' ('+words(months)+') meses, iniciando-se em '+start+' e encerrando-se em '+end+'.')+p('PARÁGRAFO PRIMEIRO - Por se tratar de locação residencial com prazo inferior a 30 (trinta) meses, ao término do prazo a locação prorroga-se automaticamente por prazo indeterminado, observadas as hipóteses legais de retomada previstas no art. 47 da Lei nº 8.245/1991.')+p('PARÁGRAFO SEGUNDO - Ocorrendo a prorrogação por prazo indeterminado, o LOCATÁRIO poderá rescindir o contrato mediante notificação por escrito, observados os prazos legais e contratuais aplicáveis. Ocorrendo prorrogação, LOCADOR e LOCATÁRIO permanecerão obrigados pelo teor deste contrato.')+p('PARÁGRAFO TERCEIRO - Caso o LOCATÁRIO decida pela rescisão dentro do prazo de vigência acima indicado, deverá comunicar o LOCADOR com antecedência mínima de 30 (trinta) dias, arcando com o aluguel e encargos até a efetiva devolução do imóvel e das chaves, além da multa por rescisão antecipada prevista neste contrato, quando aplicável e de forma proporcional ao período restante.')+'<p class="sect">Do pagamento</p>'+p('CLÁUSULA 03ª - O aluguel mensal será de '+money(rent)+' ('+moneyWords(rent)+'), com vencimento todo dia '+due+' ('+words(due)+'), mediante boleto bancário emitido pelo LOCADOR. O pagamento corresponderá ao próprio mês de ocupação, sendo o primeiro vencimento em '+first+', referente a '+month(v("first"))+', e o último do prazo inicial em '+last+', referente a '+month(v("last"))+'.')+p('PARÁGRAFO PRIMEIRO - O recebedor deverá emitir recibo ou fornecer comprovante da quantia paga, relacionando, quando aplicável, valores de juros, multas ou outras despesas. Poderá ser exigida do LOCATÁRIO a apresentação dos comprovantes das despesas do imóvel devidamente quitadas.')+p('PARÁGRAFO SEGUNDO - O valor do aluguel contratado será reajustado na menor periodicidade permitida pela legislação vigente, tomando por base a variação positiva do IGP-M ou, na impossibilidade de sua utilização, por outro índice oficial que legalmente o substitua. A atualização ocorrerá inclusive na hipótese de renovação ou prorrogação da locação, ressalvada a possibilidade de revisão do valor por acordo entre as partes ou pelas vias legais cabíveis.')+p('PARÁGRAFO TERCEIRO - Na hipótese de atraso no pagamento do aluguel ou de encargos locatícios, fica prevista multa de mora de 10% (dez por cento) sobre o saldo efetivamente devido, juros moratórios de 1% (um por cento) ao mês e correção monetária segundo o índice previsto neste contrato, sem prejuízo das demais medidas legalmente cabíveis.')+'</article>';
